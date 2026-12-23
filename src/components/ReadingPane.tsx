@@ -280,6 +280,7 @@ interface MessageCardProps {
   isSelected: boolean;
   onToggleExpand: () => void;
   globalDark: boolean;
+  onHoverUrl: (url: string | null) => void;
 }
 
 const ThreadMessageCard: React.FC<MessageCardProps> = ({
@@ -290,6 +291,7 @@ const ThreadMessageCard: React.FC<MessageCardProps> = ({
   isSelected,
   onToggleExpand,
   globalDark,
+  onHoverUrl,
 }) => {
   const {
     openReplyComposer,
@@ -312,7 +314,6 @@ const ThreadMessageCard: React.FC<MessageCardProps> = ({
   const [showQuote, setShowQuote] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
-  const [hoveredUrl, setHoveredUrl] = useState<string | null>(null);
 
   const senderEmailLower = (detail.fromEmail || "").trim().toLowerCase();
   const isMe = !!ownEmailLower && senderEmailLower === ownEmailLower;
@@ -742,12 +743,12 @@ const ThreadMessageCard: React.FC<MessageCardProps> = ({
       )}
 
       {/* Auto-Height Sandboxed Body */}
-      <div className={`px-5 pb-2 relative ${effectiveDark ? "bg-[#242424]" : "bg-white"}`}>
+      <div className={`px-5 pb-2 ${effectiveDark ? "bg-[#242424]" : "bg-white"}`}>
         <AutoHeightEmailFrame
           html={mainHtml}
           darkAdapted={effectiveDark}
           allowRemoteImages={allowRemoteImages}
-          onHoverUrl={setHoveredUrl}
+          onHoverUrl={onHoverUrl}
         />
 
         {quotedHtml && (
@@ -766,17 +767,10 @@ const ThreadMessageCard: React.FC<MessageCardProps> = ({
                   html={quotedHtml}
                   darkAdapted={effectiveDark}
                   allowRemoteImages={allowRemoteImages}
-                  onHoverUrl={setHoveredUrl}
+                  onHoverUrl={onHoverUrl}
                 />
               </div>
             )}
-          </div>
-        )}
-
-        {/* Subtle Link URL Preview Tooltip on Hover */}
-        {hoveredUrl && (
-          <div className="sticky bottom-1 left-0 inline-block max-w-full truncate px-2 py-0.5 rounded bg-black/80 text-white text-[11px] pointer-events-none z-20">
-            {hoveredUrl}
           </div>
         )}
       </div>
@@ -823,6 +817,7 @@ export const ReadingPane: React.FC = () => {
   const inlineComposerRef = useRef<HTMLDivElement>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [loadedDetails, setLoadedDetails] = useState<Record<string, MessageDetail>>({});
+  const [hoveredUrl, setHoveredUrl] = useState<string | null>(null);
 
   const globalDark =
     settings.theme === "dark" ||
@@ -844,6 +839,7 @@ export const ReadingPane: React.FC = () => {
 
   // Initialize expanded Set to ONLY the latest message ID (or selected message) when switching threads
   useEffect(() => {
+    setHoveredUrl(null);
     if (threadMessages.length > 0) {
       const latest = threadMessages[threadMessages.length - 1];
       setExpandedIds(new Set([selectedMessage?.id || latest.id]));
@@ -910,7 +906,13 @@ export const ReadingPane: React.FC = () => {
     threadMessages.length > 0 ? threadMessages : [selectedMessage];
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col bg-[var(--ol-bg)] overflow-y-auto">
+    <main
+      className="flex-1 min-w-0 h-full flex flex-col bg-[var(--ol-bg)] overflow-y-auto"
+      onMouseLeave={() => setHoveredUrl(null)}
+      onScroll={() => {
+        if (hoveredUrl) setHoveredUrl(null);
+      }}
+    >
       {/* Sticky Clean Conversation Subject Bar */}
       <div className="sticky top-0 z-10 px-6 py-3.5 bg-[var(--ol-bg)] border-b border-[var(--ol-border)]">
         <h1 className="text-[18px] font-semibold text-[var(--ol-text)] leading-snug">
@@ -938,6 +940,7 @@ export const ReadingPane: React.FC = () => {
               isSelected={item.id === selectedMessage.id}
               onToggleExpand={() => toggleThreadItem(item.id)}
               globalDark={globalDark}
+              onHoverUrl={setHoveredUrl}
             />
           );
         })}
@@ -949,6 +952,19 @@ export const ReadingPane: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Fixed Viewport-Anchored Floating URL Hover Preview (ZERO layout shift) */}
+      {hoveredUrl && (
+        <div
+          className={`fixed bottom-2 left-2 z-50 pointer-events-none max-w-[60vw] truncate rounded px-2.5 py-1 text-xs shadow-lg border ${
+            globalDark
+              ? "bg-zinc-900/95 text-zinc-100 border-zinc-700/80"
+              : "bg-white/95 text-zinc-900 border-zinc-300"
+          }`}
+        >
+          {hoveredUrl}
+        </div>
+      )}
     </main>
   );
 };

@@ -121,9 +121,7 @@ export const MessageList: React.FC<MessageListProps> = ({ width }) => {
 
   const handleQuickDelete = async (e: React.MouseEvent, msgId: string) => {
     e.stopPropagation();
-    const { api } = await import("../api/tauri");
-    await api.deleteMessage(msgId);
-    await useMailStore.getState().refreshAccountsAndFolders();
+    await useMailStore.getState().deleteMessageOptimistic(msgId);
   };
 
   return (

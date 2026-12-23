@@ -81,12 +81,20 @@ export const App: React.FC = () => {
           handleSendFailedEvent(ev.payload.outboxId, ev.payload.error);
         }
       );
+      const u4 = await listen<{ messageId: string; action: string; error: string }>(
+        "mail:action-failed",
+        (ev) => {
+          useMailStore.getState().setStatus(`Sync ${ev.payload.action} failed: ${ev.payload.error}`);
+          useMailStore.getState().refreshAccountsAndFolders();
+        }
+      );
       if (active) {
-        unlisteners.push(u1, u2, u3);
+        unlisteners.push(u1, u2, u3, u4);
       } else {
         u1();
         u2();
         u3();
+        u4();
       }
     };
     bind().catch(() => {});

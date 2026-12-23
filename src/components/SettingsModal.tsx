@@ -34,6 +34,7 @@ import {
   sanitizeEmailHtml,
   type EmailHtmlEditorHandle,
 } from "./EmailHtmlEditor";
+import { ToggleSwitch } from "./ToggleSwitch";
 
 type SectionId = "general" | "accounts" | "compose" | "privacy";
 
@@ -49,27 +50,6 @@ const FONT_FAMILIES = [
 ];
 
 const FONT_SIZES = ["9pt", "10pt", "11pt", "12pt", "14pt", "16pt"];
-
-const ToggleSwitch: React.FC<{
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}> = ({ checked, onChange }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className={`w-9 h-5 rounded-full relative transition-colors shrink-0 cursor-pointer ${
-      checked ? "bg-[#0f6cbd]" : "bg-[#8a8886]/40"
-    }`}
-  >
-    <span
-      className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-        checked ? "translate-x-[18px]" : "translate-x-[2px]"
-      }`}
-    />
-  </button>
-);
 
 export const SettingsModal: React.FC = () => {
   const {

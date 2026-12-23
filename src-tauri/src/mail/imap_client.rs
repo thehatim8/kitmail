@@ -226,12 +226,22 @@ fn friendly_folder_name(remote_name: &str, role: &str) -> String {
     }
 }
 
-/// Sync all folders + incremental UID header fetch for an IMAP account.
-/// Returns `(new_messages_count, folders_synced_count)`.
 pub async fn sync_account(
     db: &Database,
     account: &Account,
     password: &str,
+) -> Result<(usize, usize), String> {
+    sync_account_with_guard(db, account, password, None).await
+}
+
+/// Sync all folders + incremental UID header fetch for an IMAP account.
+/// When `coordinator` is provided, skips UIDs with in-flight delete/move ops so
+/// deleted emails never flicker back during concurrent sync.
+pub async fn sync_account_with_guard(
+    db: &Database,
+    account: &Account,
+    password: &str,
+    coordinator: Option<&crate::sync_worker::SyncCoordinator>,
 ) -> Result<(usize, usize), String> {
     let mut session = connect_and_login(account, password).await?;
 
@@ -369,6 +379,13 @@ pub async fn sync_account(
                     }
 
                     let header_bytes = fetch.header().unwrap_or(&[]);
+                    // Skip UIDs with an in-flight delete/move so they never flicker back
+                    if coordinator
+                        .map(|c| c.is_pending_uid(&account.id, &folder.id, uid as i64))
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
                     let msg_db_id = format!("{}::{}", folder.id, uid);
                     if let Ok(parsed) = parse_raw_message(header_bytes, &msg_db_id, &db.attachments_dir) {
                         let _ = db.upsert_message_header(

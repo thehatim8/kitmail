@@ -32,6 +32,14 @@ pub struct SendFailedEvent {
     pub error: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionFailedEvent {
+    pub message_id: String,
+    pub action: String,
+    pub error: String,
+}
+
 pub struct AppState {
     pub db: Arc<Database>,
     pub coordinator: Arc<SyncCoordinator>,
@@ -514,6 +522,7 @@ pub async fn send_email(
 
 #[tauri::command]
 pub async fn set_message_read(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: String,
     is_read: bool,
@@ -522,6 +531,7 @@ pub async fn set_message_read(
         .db
         .get_message(&message_id)?
         .ok_or_else(|| "Message not found.".to_string())?;
+    // Local SQLite update returns immediately (< 5ms)
     state.db.set_message_read(&message_id, is_read)?;
 
     if let Some(uid) = msg.uid {
@@ -530,17 +540,32 @@ pub async fn set_message_read(
             state.db.get_folder(&msg.folder_id),
         ) {
             if acc.protocol == IncomingProtocol::Imap {
-                if let Ok(pw) = secrets::get_password(&acc.id) {
-                    let _ = imap_client::set_flag(
-                        &acc,
-                        &pw,
-                        &folder.remote_name,
-                        uid,
-                        "\\Seen",
-                        is_read,
-                    )
-                    .await;
-                }
+                let db = state.db.clone();
+                let mid = message_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(pw) = secrets::get_password(&acc.id) {
+                        if let Err(err) = imap_client::set_flag(
+                            &acc,
+                            &pw,
+                            &folder.remote_name,
+                            uid,
+                            "\\Seen",
+                            is_read,
+                        )
+                        .await
+                        {
+                            let _ = db.set_message_read(&mid, !is_read);
+                            let _ = app.emit(
+                                "mail:action-failed",
+                                ActionFailedEvent {
+                                    message_id: mid,
+                                    action: "read".to_string(),
+                                    error: err,
+                                },
+                            );
+                        }
+                    }
+                });
             }
         }
     }
@@ -549,6 +574,7 @@ pub async fn set_message_read(
 
 #[tauri::command]
 pub async fn set_message_flagged(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: String,
     is_flagged: bool,
@@ -565,17 +591,32 @@ pub async fn set_message_flagged(
             state.db.get_folder(&msg.folder_id),
         ) {
             if acc.protocol == IncomingProtocol::Imap {
-                if let Ok(pw) = secrets::get_password(&acc.id) {
-                    let _ = imap_client::set_flag(
-                        &acc,
-                        &pw,
-                        &folder.remote_name,
-                        uid,
-                        "\\Flagged",
-                        is_flagged,
-                    )
-                    .await;
-                }
+                let db = state.db.clone();
+                let mid = message_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(pw) = secrets::get_password(&acc.id) {
+                        if let Err(err) = imap_client::set_flag(
+                            &acc,
+                            &pw,
+                            &folder.remote_name,
+                            uid,
+                            "\\Flagged",
+                            is_flagged,
+                        )
+                        .await
+                        {
+                            let _ = db.set_message_flagged(&mid, !is_flagged);
+                            let _ = app.emit(
+                                "mail:action-failed",
+                                ActionFailedEvent {
+                                    message_id: mid,
+                                    action: "flag".to_string(),
+                                    error: err,
+                                },
+                            );
+                        }
+                    }
+                });
             }
         }
     }
@@ -584,6 +625,7 @@ pub async fn set_message_flagged(
 
 #[tauri::command]
 pub async fn move_message(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: String,
     target_folder_id: String,
@@ -601,28 +643,56 @@ pub async fn move_message(
         .get_folder(&target_folder_id)?
         .ok_or_else(|| "Target folder not found.".to_string())?;
 
+    // Local SQLite move returns immediately (< 5ms)
+    state.db.move_message_to_folder(&message_id, &target_folder_id)?;
+
     if let Some(uid) = msg.uid {
         if let Ok(Some(acc)) = state.db.get_account(&msg.account_id) {
             if acc.protocol == IncomingProtocol::Imap {
-                if let Ok(pw) = secrets::get_password(&acc.id) {
-                    let _ = imap_client::move_message(
-                        &acc,
-                        &pw,
-                        &src_folder.remote_name,
-                        &dst_folder.remote_name,
-                        uid,
-                    )
-                    .await;
-                }
+                let coordinator = state.coordinator.clone();
+                let db = state.db.clone();
+                let mid = message_id.clone();
+                let src_folder_id = src_folder.id.clone();
+                let acc_id = acc.id.clone();
+                coordinator.mark_pending_uid(&acc_id, &src_folder_id, uid);
+
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(pw) = secrets::get_password(&acc.id) {
+                        let res = imap_client::move_message(
+                            &acc,
+                            &pw,
+                            &src_folder.remote_name,
+                            &dst_folder.remote_name,
+                            uid,
+                        )
+                        .await;
+                        if let Err(err) = res {
+                            let _ = db.move_message_to_folder(&mid, &src_folder_id);
+                            let _ = app.emit(
+                                "mail:action-failed",
+                                ActionFailedEvent {
+                                    message_id: mid,
+                                    action: "move".to_string(),
+                                    error: err,
+                                },
+                            );
+                        }
+                    }
+                    coordinator.clear_pending_uid(&acc_id, &src_folder_id, uid);
+                });
             }
         }
     }
 
-    state.db.move_message_to_folder(&message_id, &target_folder_id)
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn delete_message(state: State<'_, AppState>, message_id: String) -> Result<(), String> {
+pub async fn delete_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_id: String,
+) -> Result<(), String> {
     let msg = state
         .db
         .get_message(&message_id)?
@@ -632,25 +702,48 @@ pub async fn delete_message(state: State<'_, AppState>, message_id: String) -> R
         .get_folder(&msg.folder_id)?
         .ok_or_else(|| "Folder not found.".to_string())?;
 
-    // If not already in Trash, move to Trash; otherwise permanently delete
+    // If not already in Trash, move to Trash optimistically
     if src_folder.role != "trash" {
         if let Some(trash) = state.db.find_folder_by_role(&msg.account_id, "trash")? {
-            return move_message(state, message_id, trash.id).await;
+            return move_message(app, state, message_id, trash.id).await;
         }
     }
+
+    // Already in Trash: delete locally immediately
+    state.db.delete_message(&message_id)?;
 
     if let Some(uid) = msg.uid {
         if let Ok(Some(acc)) = state.db.get_account(&msg.account_id) {
             if acc.protocol == IncomingProtocol::Imap {
-                if let Ok(pw) = secrets::get_password(&acc.id) {
-                    let _ =
-                        imap_client::delete_message(&acc, &pw, &src_folder.remote_name, uid).await;
-                }
+                let coordinator = state.coordinator.clone();
+                let mid = message_id.clone();
+                let src_folder_id = src_folder.id.clone();
+                let acc_id = acc.id.clone();
+                coordinator.mark_pending_uid(&acc_id, &src_folder_id, uid);
+
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(pw) = secrets::get_password(&acc.id) {
+                        if let Err(err) =
+                            imap_client::delete_message(&acc, &pw, &src_folder.remote_name, uid)
+                                .await
+                        {
+                            let _ = app.emit(
+                                "mail:action-failed",
+                                ActionFailedEvent {
+                                    message_id: mid,
+                                    action: "delete".to_string(),
+                                    error: err,
+                                },
+                            );
+                        }
+                    }
+                    coordinator.clear_pending_uid(&acc_id, &src_folder_id, uid);
+                });
             }
         }
     }
 
-    state.db.delete_message(&message_id)
+    Ok(())
 }
 
 #[tauri::command]

@@ -22,6 +22,7 @@ pub struct MailSyncedEvent {
 #[derive(Default)]
 pub struct SyncCoordinator {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pending_uid_ops: std::sync::Mutex<std::collections::HashSet<(String, String, i64)>>,
 }
 
 impl SyncCoordinator {
@@ -34,6 +35,25 @@ impl SyncCoordinator {
         map.entry(account_id.to_string())
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone()
+    }
+
+    pub fn mark_pending_uid(&self, account_id: &str, folder_id: &str, uid: i64) {
+        if let Ok(mut set) = self.pending_uid_ops.lock() {
+            set.insert((account_id.to_string(), folder_id.to_string(), uid));
+        }
+    }
+
+    pub fn clear_pending_uid(&self, account_id: &str, folder_id: &str, uid: i64) {
+        if let Ok(mut set) = self.pending_uid_ops.lock() {
+            set.remove(&(account_id.to_string(), folder_id.to_string(), uid));
+        }
+    }
+
+    pub fn is_pending_uid(&self, account_id: &str, folder_id: &str, uid: i64) -> bool {
+        self.pending_uid_ops
+            .lock()
+            .map(|set| set.contains(&(account_id.to_string(), folder_id.to_string(), uid)))
+            .unwrap_or(false)
     }
 }
 
@@ -53,7 +73,10 @@ pub async fn sync_account_serialized(
     let password = secrets::get_password(&account.id)?;
     let now = chrono::Utc::now().timestamp();
     let res = match account.protocol {
-        IncomingProtocol::Imap => imap_client::sync_account(db, account, &password).await,
+        IncomingProtocol::Imap => {
+            imap_client::sync_account_with_guard(db, account, &password, Some(coordinator.as_ref()))
+                .await
+        }
         IncomingProtocol::Pop3 => pop3_client::sync_account(db, account, &password).await,
     };
 
@@ -124,4 +147,20 @@ pub fn spawn_background_sync_worker(
             tokio::time::sleep(Duration::from_secs(wait_secs)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_uid_guard_prevents_sync_reinsertion_until_cleared() {
+        let coord = SyncCoordinator::new();
+        assert!(!coord.is_pending_uid("acc-1", "inbox", 42));
+        coord.mark_pending_uid("acc-1", "inbox", 42);
+        assert!(coord.is_pending_uid("acc-1", "inbox", 42));
+        assert!(!coord.is_pending_uid("acc-1", "inbox", 43));
+        coord.clear_pending_uid("acc-1", "inbox", 42);
+        assert!(!coord.is_pending_uid("acc-1", "inbox", 42));
+    }
 }

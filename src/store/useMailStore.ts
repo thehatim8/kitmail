@@ -94,6 +94,7 @@ interface MailStore {
   toggleRead: (msgId: string, isRead: boolean) => Promise<void>;
   toggleFlag: (msgId: string, isFlagged: boolean) => Promise<void>;
   moveSelectedToFolder: (targetFolderId: string) => Promise<void>;
+  deleteMessageOptimistic: (msgId: string) => Promise<void>;
   deleteSelected: () => Promise<void>;
   setStatus: (text: string | null) => void;
 }
@@ -607,25 +608,39 @@ export const useMailStore = create<MailStore>((set, get) => ({
   },
 
   toggleRead: async (msgId, isRead) => {
-    await api.setMessageRead(msgId, isRead);
+    const prevMsg = get().messages.find((m) => m.id === msgId);
+    const wasUnread = prevMsg ? !prevMsg.isRead : false;
+    const accId = prevMsg?.accountId || get().selectedAccountId;
+    const folderId = prevMsg?.folderId || get().selectedFolderId;
+
+    // Immediate optimistic UI update (< 10ms)
     set((state) => ({
       messages: state.messages.map((m) => (m.id === msgId ? { ...m, isRead } : m)),
       selectedMessage:
         state.selectedMessage?.id === msgId
           ? { ...state.selectedMessage, isRead }
           : state.selectedMessage,
+      threadMessages: state.threadMessages.map((m) =>
+        m.id === msgId ? { ...m, isRead } : m
+      ),
+      foldersByAccount:
+        accId && folderId && prevMsg && wasUnread !== !isRead
+          ? {
+              ...state.foldersByAccount,
+              [accId]: (state.foldersByAccount[accId] || []).map((f) =>
+                f.id === folderId
+                  ? { ...f, unreadCount: Math.max(0, f.unreadCount + (isRead ? -1 : 1)) }
+                  : f
+              ),
+            }
+          : state.foldersByAccount,
     }));
-    const accId = get().selectedAccountId;
-    if (accId) {
-      const folders = await api.listFolders(accId);
-      set((state) => ({
-        foldersByAccount: { ...state.foldersByAccount, [accId]: folders },
-      }));
-    }
+
+    await api.setMessageRead(msgId, isRead);
   },
 
   toggleFlag: async (msgId, isFlagged) => {
-    await api.setMessageFlagged(msgId, isFlagged);
+    // Immediate optimistic UI update (< 10ms)
     set((state) => ({
       messages: state.messages.map((m) =>
         m.id === msgId ? { ...m, isFlagged } : m
@@ -634,22 +649,87 @@ export const useMailStore = create<MailStore>((set, get) => ({
         state.selectedMessage?.id === msgId
           ? { ...state.selectedMessage, isFlagged }
           : state.selectedMessage,
+      threadMessages: state.threadMessages.map((m) =>
+        m.id === msgId ? { ...m, isFlagged } : m
+      ),
     }));
+    await api.setMessageFlagged(msgId, isFlagged);
   },
 
   moveSelectedToFolder: async (targetFolderId) => {
     const msg = get().selectedMessage;
     if (!msg) return;
+    const oldList = get().messages;
+    const idx = oldList.findIndex((m) => m.id === msg.id);
+    const nextList = oldList.filter((m) => m.id !== msg.id);
+    const nextSel = nextList[Math.min(idx, nextList.length - 1)] || null;
+
+    set((state) => ({
+      messages: nextList,
+      threadMessages: state.threadMessages.filter((m) => m.id !== msg.id),
+      selectedMessageId: nextSel?.id ?? null,
+      selectedMessage: null,
+      statusText: "Moved message",
+    }));
+
     await api.moveMessage(msg.id, targetFolderId);
-    set({ selectedMessageId: null, selectedMessage: null });
-    await get().refreshAccountsAndFolders();
+    if (nextSel) {
+      await get().selectMessage(nextSel.id);
+    }
+    const accId = msg.accountId;
+    const folders = await api.listFolders(accId);
+    set((state) => ({
+      foldersByAccount: { ...state.foldersByAccount, [accId]: folders },
+    }));
+  },
+
+  deleteMessageOptimistic: async (msgId) => {
+    const state = get();
+    const targetSummary = state.messages.find((m) => m.id === msgId);
+    const accId = targetSummary?.accountId || state.selectedMessage?.accountId || state.selectedAccountId;
+    const folderId = targetSummary?.folderId || state.selectedMessage?.folderId || state.selectedFolderId;
+    const folders = accId ? state.foldersByAccount[accId] || [] : [];
+    const currentFolder = folders.find((f) => f.id === folderId);
+    const isTrash = currentFolder?.role === "trash";
+    const wasUnread = targetSummary ? !targetSummary.isRead : false;
+
+    const idx = state.messages.findIndex((m) => m.id === msgId);
+    const nextList = state.messages.filter((m) => m.id !== msgId);
+    const nextThread = state.threadMessages.filter((m) => m.id !== msgId);
+    const deletingSelected = state.selectedMessageId === msgId;
+    const nextSel = deletingSelected
+      ? nextList[Math.min(Math.max(idx, 0), nextList.length - 1)] || null
+      : null;
+
+    // Immediate optimistic removal (< 10ms)
+    set({
+      messages: nextList,
+      threadMessages: nextThread,
+      selectedMessageId: deletingSelected ? nextSel?.id ?? null : state.selectedMessageId,
+      selectedMessage: deletingSelected ? null : state.selectedMessage,
+      statusText: isTrash ? "Deleted" : "Moved to Trash",
+      foldersByAccount:
+        accId && folderId && wasUnread
+          ? {
+              ...state.foldersByAccount,
+              [accId]: folders.map((f) =>
+                f.id === folderId
+                  ? { ...f, unreadCount: Math.max(0, f.unreadCount - 1) }
+                  : f
+              ),
+            }
+          : state.foldersByAccount,
+    });
+
+    await api.deleteMessage(msgId);
+    if (deletingSelected && nextSel) {
+      await get().selectMessage(nextSel.id);
+    }
   },
 
   deleteSelected: async () => {
-    const msg = get().selectedMessage;
-    if (!msg) return;
-    await api.deleteMessage(msg.id);
-    set({ selectedMessageId: null, selectedMessage: null });
-    await get().refreshAccountsAndFolders();
+    const id = get().selectedMessageId;
+    if (!id) return;
+    await get().deleteMessageOptimistic(id);
   },
 }));
