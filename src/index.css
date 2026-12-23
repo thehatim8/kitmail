@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --ol-accent: #0f6cbd;
+  --ol-accent-hover: #115ea3;
+  --ol-accent-bar: #0f6cbd;
+  --ol-accent-soft: #e6f2fa;
+  --ol-bg: #f3f4f6;
+  --ol-surface: #ffffff;
+  --ol-card: #ffffff;
+  --ol-sidebar: #f3f4f6;
+  --ol-list: #ffffff;
+  --ol-hover: #f3f4f6;
+  --ol-selected: #e6f2fa;
+  --ol-border: #e5e7eb;
+  --ol-text: #1a1a1a;
+  --ol-muted: #6b7280;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", Roboto, Arial, sans-serif;
+  font-size: 13px;
+}
+
+.dark {
+  --ol-accent: #479ef5;
+  --ol-accent-hover: #62abf5;
+  --ol-accent-bar: #479ef5;
+  --ol-accent-soft: #263445;
+  --ol-bg: #141414;
+  --ol-surface: #1b1b1b;
+  --ol-card: #242424;
+  --ol-sidebar: #1b1b1b;
+  --ol-list: #1b1b1b;
+  --ol-hover: #282828;
+  --ol-selected: #263445;
+  --ol-border: #303030;
+  --ol-text: #f3f3f3;
+  --ol-muted: #a1a1aa;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--ol-bg);
+  color: var(--ol-text);
+}
+
+/* Thin theme-aware scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.48);
+}
+
+/* Email HTML Editor styling — NEVER force borders/widths/backgrounds on layout tables */
+.email-html-editor {
+  outline: none;
+  background: #ffffff;
+  color: #000000;
+}
+.email-html-editor p {
+  margin: 0 0 6px 0;
+}
+.email-html-editor ul {
+  list-style-type: disc;
+  padding-left: 22px;
+  margin: 4px 0;
+}
+.email-html-editor ol {
+  list-style-type: decimal;
+  padding-left: 22px;
+  margin: 4px 0;
+}
+.email-html-editor a {
+  color: #0563c1;
+  text-decoration: underline;
+}
+.email-html-editor table {
+  border-collapse: collapse;
+}
+.email-html-editor img {
+  display: inline-block;
+  vertical-align: middle;
+}

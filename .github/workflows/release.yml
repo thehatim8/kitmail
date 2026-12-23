@@ -1,0 +1,58 @@
+name: Release KitMail
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Rust unit & smoke tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Run frontend Vitest smoke tests
+        run: npm test
+
+      - name: Type-check and build frontend
+        run: npx tsc --noEmit && npm run build
+
+      - name: Build Windows NSIS installer and publish GitHub Release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "KitMail v__VERSION__"
+          releaseBody: |
+            Desktop release of **KitMail** (Windows x64 NSIS installer — installs per-user with no Administrator rights required).
+
+            > **Note (Windows SmartScreen):** Because this internal build is unsigned, if Windows shows a blue SmartScreen prompt on first launch, click **More info → Run anyway**.
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis
